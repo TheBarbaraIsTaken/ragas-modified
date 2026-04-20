@@ -116,3 +116,57 @@ class QueryAnswerGenerationPrompt(
             ),
         ),
     ]
+
+
+class GraphRelationQueryAnswerGenerationPrompt(
+    PydanticPrompt[QueryConditions, GeneratedQueryAnswer]
+):
+    instruction: str = (
+        "Generate a multi-hop query and answer based on the specified conditions (persona, themes, style, length) "
+        "and the provided context. The themes represent entity-relation-entity triples extracted from a knowledge graph "
+        "that explicitly connect the provided context segments. Use these triples to form a query that tests understanding "
+        "of the relationships between entities across different context segments."
+        "\n### Instructions:\n"
+        "1. **Generate a Multi-Hop Query**: Use the provided context segments and entity-relation triples to form a query "
+        "that requires combining information from multiple segments (e.g., `<1-hop>` and `<2-hop>`). The query should "
+        "directly leverage the known relationships between entities.\n"
+        "2. **Generate an Answer**: Use only the content from the provided context to create a detailed and faithful answer. "
+        "Avoid adding information not directly present or inferable from the given context.\n"
+        "3. **Multi-Hop Context Tags**:\n"
+        "   - Each context segment is tagged as `<1-hop>`, `<2-hop>`, etc.\n"
+        "   - Ensure the query uses information from at least two segments and connects them through the entity relationships.\n"
+        "4. **Additional Context** (if provided): If llm_context is provided, use it as guidance for "
+        "what type of question to generate and how to structure the answer accordingly."
+    )
+    input_model: t.Type[QueryConditions] = QueryConditions
+    output_model: t.Type[GeneratedQueryAnswer] = GeneratedQueryAnswer
+    examples: t.List[t.Tuple[QueryConditions, GeneratedQueryAnswer]] = [
+        (
+            QueryConditions(
+                persona=Persona(
+                    name="Ecologist",
+                    role_description="Studies relationships between organisms and their environments.",
+                ),
+                themes=[
+                    "Arctic wolf — preys on — muskox",
+                    "Arctic wolf — inhabits — tundra regions",
+                ],
+                query_style="Formal",
+                query_length="Medium",
+                context=[
+                    "<1-hop>\n\nThe Arctic wolf is a subspecies of grey wolf native to the Canadian Arctic Archipelago. "
+                    "They are highly social animals that hunt in packs, primarily targeting muskoxen and Arctic hares.",
+                    "<2-hop>\n\nThe muskox is a large Arctic mammal known for its thick coat and defensive behavior. "
+                    "When threatened by predators such as wolves, muskoxen form a defensive circle around their young.",
+                ],
+            ),
+            GeneratedQueryAnswer(
+                query="How does the predator-prey relationship between Arctic wolves and muskoxen influence the defensive behavior of muskox herds?",
+                answer=(
+                    "Arctic wolves hunt in packs and primarily target muskoxen. In response to this predation, "
+                    "muskoxen have developed a defensive strategy where they form a protective circle around their young "
+                    "when threatened by wolves, using their large bodies and thick coats as a barrier against attack."
+                ),
+            ),
+        ),
+    ]

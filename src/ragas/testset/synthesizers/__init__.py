@@ -5,7 +5,11 @@ from ragas.llms.base import BaseRagasLLM
 from ragas.testset.graph import KnowledgeGraph
 from ragas.testset.synthesizers.multi_hop import (
     MultiHopAbstractQuerySynthesizer,
+    MultiHopGraphRelationQuerySynthesizer,
     MultiHopSpecificQuerySynthesizer,
+)
+from ragas.testset.synthesizers.single_hop.graph_relation import (
+    SingleHopGraphRelationQuerySynthesizer,
 )
 from ragas.testset.synthesizers.single_hop.specific import (
     SingleHopSpecificQuerySynthesizer,
@@ -29,8 +33,10 @@ def default_query_distribution(
     """ """
     default_queries = [
         SingleHopSpecificQuerySynthesizer(llm=llm, llm_context=llm_context),
+        SingleHopGraphRelationQuerySynthesizer(llm=llm, llm_context=llm_context),
         MultiHopAbstractQuerySynthesizer(llm=llm, llm_context=llm_context),
         MultiHopSpecificQuerySynthesizer(llm=llm, llm_context=llm_context),
+        MultiHopGraphRelationQuerySynthesizer(llm=llm, llm_context=llm_context),
     ]
     if kg is not None:
         available_queries = []
