@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import logging
+import random
 import typing as t
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
+from ragas.dataset_schema import SingleTurnSample
 from ragas.prompt import PydanticPrompt
-from ragas.testset.graph import KnowledgeGraph
+from ragas.testset.graph import KnowledgeGraph, Node, Relationship
 from ragas.testset.persona import Persona
+from ragas.testset.synthesizers.base import QueryLength, QueryStyle
 from ragas.testset.synthesizers.multi_hop.base import (
     MultiHopQuerySynthesizer,
     MultiHopScenario,
@@ -27,24 +30,52 @@ if t.TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+class MultiHopGraphRelationScenario(MultiHopScenario):
+    """Multi-hop scenario that also carries the properties of the triple it is based on."""
+
+    relation: t.Dict[str, t.Any]
+
+
 @dataclass
 class MultiHopGraphRelationQuerySynthesizer(MultiHopQuerySynthesizer):
-    """Synthesize multi-hop queries using explicit graph relations between entities in different chunks."""
+    """Synthesize multi-hop queries from graph_relation cross edges (edge_kind "cross").
+
+    A cross edge is one triple and two chunks: <1-hop> is the chunk of the head, <2-hop> the chunk of the
+    tail; the connecting entity is in both. The themes are the triple and the connecting entity. Edges are
+    sampled at random. The sample records the chunk ids (reference_context_ids) and the triple
+    (reference_relation).
+
+    within_k_only: use only the edges marked within_k (the connecting entity is in few chunks).
+    """
 
     name: str = "multi_hop_graph_relation_query_synthesizer"
     relation_type: str = "graph_relation"
-    theme_persona_matching_prompt: PydanticPrompt = ThemesPersonasMatchingPrompt()
-    generate_query_reference_prompt: PydanticPrompt = (
-        GraphRelationQueryAnswerGenerationPrompt()
+    edge_kind: str = "cross"
+    within_k_only: bool = True
+    styles: t.List[QueryStyle] = field(default_factory=lambda: list(QueryStyle))
+    lengths: t.List[QueryLength] = field(default_factory=lambda: list(QueryLength))
+    theme_persona_matching_prompt: PydanticPrompt = field(
+        default_factory=ThemesPersonasMatchingPrompt
+    )
+    generate_query_reference_prompt: PydanticPrompt = field(
+        default_factory=GraphRelationQueryAnswerGenerationPrompt
     )
 
-    def get_node_clusters(self, knowledge_graph: KnowledgeGraph) -> t.List[t.Tuple]:
-        """Identify pairs of nodes connected by graph_relation relationships."""
-        node_clusters = knowledge_graph.find_two_nodes_single_rel(
-            relationship_condition=lambda rel: rel.type == self.relation_type
-        )
-        logger.info("found %d graph relation clusters", len(node_clusters))
-        return node_clusters
+    def get_node_clusters(
+        self, knowledge_graph: KnowledgeGraph
+    ) -> t.List[t.Tuple[Node, Relationship, Node]]:
+        """(head chunk, edge, tail chunk) of the usable edges; the direction is kept."""
+        # not find_two_nodes_single_rel: that orders the two nodes by id, losing the direction
+        clusters = [
+            (rel.source, rel, rel.target)
+            for rel in knowledge_graph.relationships
+            if rel.type == self.relation_type
+            and rel.properties.get("edge_kind") == self.edge_kind
+            and (rel.properties.get("within_k") or not self.within_k_only)
+            and rel.source != rel.target
+        ]
+        logger.info("found %d graph relation clusters", len(clusters))
+        return clusters
 
     async def _generate_scenarios(
         self,
@@ -52,91 +83,90 @@ class MultiHopGraphRelationQuerySynthesizer(MultiHopQuerySynthesizer):
         knowledge_graph: KnowledgeGraph,
         persona_list: t.List[Persona],
         callbacks: Callbacks,
-    ) -> t.List[MultiHopScenario]:
+    ) -> t.List[MultiHopGraphRelationScenario]:
         """
-        Generate scenarios from explicit graph relations.
-
-        Steps:
-        1. Find pairs of chunks connected by graph_relation relationships
-        2. For each pair, extract themes from the relation properties
-           (source_entity, target_entity, relation text, concepts)
-        3. Match personas to themes
-        4. Create (nodes, themes, personas, style, length) combinations
-        5. Sample diverse scenarios
+        1. Go through the cross edges in random order
+        2. Match personas to the triple
+        3. Sample (persona, style, length) combinations for the triple and its two chunks
         """
-        triplets = self.get_node_clusters(knowledge_graph)
-
-        if len(triplets) == 0:
+        clusters = self.get_node_clusters(knowledge_graph)
+        if not clusters:
             raise ValueError(
-                "No graph_relation clusters found in the knowledge graph."
+                f"No {self.relation_type} relationships with edge_kind "
+                f"'{self.edge_kind}' (within_k_only={self.within_k_only}) found in the knowledge graph."
             )
 
-        num_sample_per_cluster = int(np.ceil(n / len(triplets)))
-        scenarios = []
+        samples_per_cluster = int(np.ceil(n / len(clusters)))
+        scenarios: t.List[MultiHopGraphRelationScenario] = []
 
-        for triplet in triplets:
+        for i in random.sample(range(len(clusters)), len(clusters)):
             if len(scenarios) >= n:
                 break
-
-            node_a, rel, node_b = triplet[0], triplet[1], triplet[-1]
-            props = rel.properties
-
-            # Build themes from the relation's entity-relation-entity triple
-            themes = self._extract_themes_from_relation(props)
-            if not themes:
+            head_node, rel, tail_node = clusters[i]
+            triple = self._theme(rel.properties)
+            if not triple:
                 continue
 
-            prompt_input = ThemesPersonasInput(
-                themes=themes, personas=persona_list
-            )
             persona_concepts = await self.theme_persona_matching_prompt.generate(
-                data=prompt_input, llm=self.llm, callbacks=callbacks
+                data=ThemesPersonasInput(themes=[triple], personas=persona_list),
+                llm=self.llm,
+                callbacks=callbacks,
             )
-
-            # Each relation produces one combination group
-            combinations = [themes]
-
-            base_scenarios = self.prepare_combinations(
-                [node_a, node_b],
-                combinations,
+            # the model may return persona names that do not exist
+            names = {p.name for p in persona_list}
+            mapping = {k: v for k, v in persona_concepts.mapping.items() if k in names}
+            combinations = self.prepare_combinations(
+                [head_node, tail_node],
+                [[triple]],
                 personas=persona_list,
-                persona_item_mapping=persona_concepts.mapping,
+                persona_item_mapping=mapping,
                 property_name="entities",
             )
-            base_scenarios = self.sample_diverse_combinations(
-                base_scenarios, num_sample_per_cluster
-            )
-            scenarios.extend(base_scenarios)
+            for combination in combinations:
+                # no persona matched: a random one, so that no triple is lost because of the personas
+                combination["personas"] = combination["personas"] or persona_list
+                # our chunks have no "entities" property: the edge itself says which two chunks are used
+                combination["nodes"] = [head_node, tail_node]
+                combination["combination"] = [triple, *self._connection(rel.properties)]
+                combination["styles"] = self.styles
+                combination["lengths"] = self.lengths
+            for s in self.sample_diverse_combinations(
+                combinations, samples_per_cluster
+            ):
+                scenarios.append(
+                    MultiHopGraphRelationScenario(
+                        nodes=s.nodes,
+                        combinations=s.combinations,
+                        persona=s.persona,
+                        style=s.style,
+                        length=s.length,
+                        relation=rel.properties,
+                    )
+                )
 
-        return scenarios
+        return scenarios[:n]
 
-    def _extract_themes_from_relation(
-        self, properties: dict
-    ) -> t.List[str]:
-        """Extract theme strings from graph_relation properties.
+    async def _generate_sample(
+        self, scenario: MultiHopScenario, callbacks: Callbacks
+    ) -> SingleTurnSample:
+        sample = await super()._generate_sample(scenario, callbacks)
+        if isinstance(scenario, MultiHopGraphRelationScenario):
+            sample.reference_context_ids = [
+                node.properties.get("chunk_id", str(node.id)) for node in scenario.nodes
+            ]
+            sample.reference_relation = scenario.relation
+        return sample
 
-        Builds themes like "Arctic wolf — preys on — muskox" from
-        the relation's source_entity, relation, and target_entity fields.
-        Also includes concepts if available.
-        """
-        themes = []
+    @staticmethod
+    def _theme(properties: t.Dict[str, t.Any]) -> str:
+        """ "head — relation — tail", or "" if one of them is missing."""
+        parts = [
+            properties.get(k, "") for k in ("source_entity", "relation", "target_entity")
+        ]
+        return " — ".join(parts) if all(parts) else ""
 
-        source_entity = properties.get("source_entity", "")
-        target_entity = properties.get("target_entity", "")
-        relation = properties.get("relation", "")
-
-        if source_entity and target_entity and relation:
-            themes.append(f"{source_entity} — {relation} — {target_entity}")
-
-        # Add individual entities as themes for broader matching
-        if source_entity:
-            themes.append(source_entity)
-        if target_entity:
-            themes.append(target_entity)
-
-        # Add concepts if available
-        concepts = properties.get("concepts", [])
-        if isinstance(concepts, list):
-            themes.extend(concepts)
-
-        return themes
+    @staticmethod
+    def _connection(properties: t.Dict[str, t.Any]) -> t.List[str]:
+        return [
+            f"Connecting entity: {e}" for e in properties.get("connecting_entities", [])
+        ]

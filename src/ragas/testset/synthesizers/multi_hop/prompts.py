@@ -123,18 +123,19 @@ class GraphRelationQueryAnswerGenerationPrompt(
 ):
     instruction: str = (
         "Generate a multi-hop query and answer based on the specified conditions (persona, themes, style, length) "
-        "and the provided context. The themes represent entity-relation-entity triples extracted from a knowledge graph "
-        "that explicitly connect the provided context segments. Use these triples to form a query that tests understanding "
+        "and the provided context. The themes contain one entity-relation-entity triple extracted from a knowledge graph, "
+        "and the connecting entity (marked 'Connecting entity:'), which appears in both context segments and links them. "
+        "Use the triple and the connecting entity to form a query that tests understanding "
         "of the relationships between entities across different context segments."
         "\n### Instructions:\n"
-        "1. **Generate a Multi-Hop Query**: Use the provided context segments and entity-relation triples to form a query "
+        "1. **Generate a Multi-Hop Query**: Use the provided context segments and the entity-relation triple to form a query "
         "that requires combining information from multiple segments (e.g., `<1-hop>` and `<2-hop>`). The query should "
-        "directly leverage the known relationships between entities.\n"
+        "directly leverage the known relationship, with the connecting entity as the link between the segments.\n"
         "2. **Generate an Answer**: Use only the content from the provided context to create a detailed and faithful answer. "
         "Avoid adding information not directly present or inferable from the given context.\n"
         "3. **Multi-Hop Context Tags**:\n"
         "   - Each context segment is tagged as `<1-hop>`, `<2-hop>`, etc.\n"
-        "   - Ensure the query uses information from at least two segments and connects them through the entity relationships.\n"
+        "   - Ensure the query uses information from at least two segments and connects them through the connecting entity.\n"
         "4. **Additional Context** (if provided): If llm_context is provided, use it as guidance for "
         "what type of question to generate and how to structure the answer accordingly."
     )
@@ -149,7 +150,7 @@ class GraphRelationQueryAnswerGenerationPrompt(
                 ),
                 themes=[
                     "Arctic wolf — preys on — muskox",
-                    "Arctic wolf — inhabits — tundra regions",
+                    "Connecting entity: muskox",
                 ],
                 query_style="Formal",
                 query_length="Medium",

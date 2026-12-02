@@ -81,6 +81,8 @@ class SingleTurnSample(BaseSample):
         Style of the generated query (e.g., formal, casual).
     query_length : Optional[str]
         Length category of the query (e.g., short, medium, long).
+    reference_relation : Optional[Dict[str, Any]]
+        Properties of the knowledge graph relation (triple) the query is based on.
     """
 
     user_input: t.Optional[str] = None
@@ -95,6 +97,7 @@ class SingleTurnSample(BaseSample):
     persona_name: t.Optional[str] = None
     query_style: t.Optional[str] = None
     query_length: t.Optional[str] = None
+    reference_relation: t.Optional[t.Dict[str, t.Any]] = None
 
 
 class MultiTurnSample(BaseSample):
