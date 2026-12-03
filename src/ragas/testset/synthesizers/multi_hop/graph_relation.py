@@ -18,6 +18,7 @@ from ragas.testset.synthesizers.multi_hop.base import (
 )
 from ragas.testset.synthesizers.multi_hop.prompts import (
     GraphRelationQueryAnswerGenerationPrompt,
+    QueryConditions,
 )
 from ragas.testset.synthesizers.prompts import (
     ThemesPersonasInput,
@@ -34,6 +35,7 @@ class MultiHopGraphRelationScenario(MultiHopScenario):
     """Multi-hop scenario that also carries the properties of the triple it is based on."""
 
     relation: t.Dict[str, t.Any]
+    relation_id: str
 
 
 @dataclass
@@ -45,6 +47,9 @@ class MultiHopGraphRelationQuerySynthesizer(MultiHopQuerySynthesizer):
     sampled at random. The sample records the chunk ids (reference_context_ids) and the triple
     (reference_relation).
 
+    The model may answer that no query needing both chunks is possible: then user_input and reference are empty.
+
+    exclude: ids of edges not to use (e.g. already tried).
     within_k_only: use only the edges marked within_k (the connecting entity is in few chunks).
     """
 
@@ -52,6 +57,7 @@ class MultiHopGraphRelationQuerySynthesizer(MultiHopQuerySynthesizer):
     relation_type: str = "graph_relation"
     edge_kind: str = "cross"
     within_k_only: bool = True
+    exclude: t.Set[str] = field(default_factory=set)
     styles: t.List[QueryStyle] = field(default_factory=lambda: list(QueryStyle))
     lengths: t.List[QueryLength] = field(default_factory=lambda: list(QueryLength))
     theme_persona_matching_prompt: PydanticPrompt = field(
@@ -73,6 +79,7 @@ class MultiHopGraphRelationQuerySynthesizer(MultiHopQuerySynthesizer):
             and rel.properties.get("edge_kind") == self.edge_kind
             and (rel.properties.get("within_k") or not self.within_k_only)
             and rel.source != rel.target
+            and str(rel.id) not in self.exclude
         ]
         logger.info("found %d graph relation clusters", len(clusters))
         return clusters
@@ -141,6 +148,7 @@ class MultiHopGraphRelationQuerySynthesizer(MultiHopQuerySynthesizer):
                         style=s.style,
                         length=s.length,
                         relation=rel.properties,
+                        relation_id=str(rel.id),
                     )
                 )
 
@@ -149,13 +157,38 @@ class MultiHopGraphRelationQuerySynthesizer(MultiHopQuerySynthesizer):
     async def _generate_sample(
         self, scenario: MultiHopScenario, callbacks: Callbacks
     ) -> SingleTurnSample:
-        sample = await super()._generate_sample(scenario, callbacks)
-        if isinstance(scenario, MultiHopGraphRelationScenario):
-            sample.reference_context_ids = [
+        if not isinstance(scenario, MultiHopGraphRelationScenario):
+            raise TypeError("scenario type should be MultiHopGraphRelationScenario")
+        contexts = self.make_contexts(scenario)
+        response = await self.generate_query_reference_prompt.generate(
+            data=QueryConditions(
+                persona=scenario.persona,
+                themes=scenario.combinations,
+                context=contexts,
+                query_length=scenario.length.value,
+                query_style=scenario.style.value,
+                llm_context=self.llm_context,
+            ),
+            llm=self.llm,
+            callbacks=callbacks,
+        )
+        return SingleTurnSample(
+            user_input=response.query if response.possible else "",
+            reference=response.answer if response.possible else "",
+            reference_contexts=contexts,
+            reference_context_ids=[
                 node.properties.get("chunk_id", str(node.id)) for node in scenario.nodes
-            ]
-            sample.reference_relation = scenario.relation
-        return sample
+            ],
+            reference_relation={
+                **scenario.relation,
+                "link": response.link,
+                "other_fact": response.other_fact,
+                "possible": response.possible,
+            },
+            persona_name=scenario.persona.name,
+            query_style=scenario.style.name,
+            query_length=scenario.length.name,
+        )
 
     @staticmethod
     def _theme(properties: t.Dict[str, t.Any]) -> str:

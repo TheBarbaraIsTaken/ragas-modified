@@ -118,23 +118,44 @@ class QueryAnswerGenerationPrompt(
     ]
 
 
+class GeneratedBridgeQueryAnswer(BaseModel):
+    link: str = Field(
+        description="what the triple says about the connecting entity, and which segment states it"
+    )
+    other_fact: str = Field(
+        description="a fact about the connecting entity stated only in the other segment, or empty"
+    )
+    possible: bool = Field(
+        description="whether a query that needs both segments can be written"
+    )
+    query: str = Field(description="the query, empty if not possible")
+    answer: str = Field(description="the answer, empty if not possible")
+
+
 class GraphRelationQueryAnswerGenerationPrompt(
-    PydanticPrompt[QueryConditions, GeneratedQueryAnswer]
+    PydanticPrompt[QueryConditions, GeneratedBridgeQueryAnswer]
 ):
     instruction: str = (
         "Generate a multi-hop query and its answer for a research paper, based on the given conditions (persona, themes, "
         "style, length) and the context, which consists of two segments of the paper, tagged <1-hop> and <2-hop>. The "
-        "themes contain one entity — relation — entity triple extracted from the paper, and the connecting entity (marked "
-        "'Connecting entity:'), which appears in both segments and links them.\n"
+        "themes contain one entity — relation — entity triple extracted from one of the segments, and the connecting "
+        "entity (marked 'Connecting entity:'), which appears in both segments and links them.\n"
+        "### Steps:\n"
+        "1. link: find what the triple says about the connecting entity, and the segment that states it.\n"
+        "2. other_fact: in the other segment, find a fact about the same connecting entity that the first one does not state.\n"
+        "3. possible: false if there is no such fact, if the entity is not the same thing in the two segments, or if one "
+        "segment alone would be enough to answer. Then leave query and answer empty. Do not force a query.\n"
+        "4. query: ask, from the perspective of the persona, for other_fact, but refer to the connecting entity through "
+        "the triple (through the entity on the other side of the relation) instead of naming it. So the reader has to find "
+        "out from one segment which entity is meant, and find the answer in the other one.\n"
         "### Query:\n"
-        "- Ask, from the perspective of the persona, a query built on the triple, with the connecting entity as the link "
-        "between the two segments.\n"
-        "- Answering must need information from both segments: neither segment alone is enough.\n"
-        "- The query asks about one thing only and has one answer, fully contained in the context.\n"
-        "- Do not copy the wording of the triple: express the relationship in other words (names and technical terms may stay).\n"
+        "- The query asks about one thing only and has one answer, fully contained in the context. It is not two "
+        "questions joined together.\n"
+        "- Do not copy the wording of the triple: express the relationship in other words (names and technical terms may "
+        "stay, except the connecting entity).\n"
         "- Do not mention the context, the text, the passage, the segments or the triple. Referring to the paper or its "
         "authors (e.g. 'they') is allowed, but not required.\n"
-        "- query_length: 'short' means at most 8 words, 'medium' means 9 to 15 words.\n"
+        "- query_length: 'short' means at most 12 words, 'medium' means 13 to 20 words.\n"
         "### Answer:\n"
         "- Use only information from the two segments, and use both; do not add anything that is not stated in them or "
         "inferable from them.\n"
@@ -142,8 +163,8 @@ class GraphRelationQueryAnswerGenerationPrompt(
         "- If llm_context is provided, use it as guidance for the type of query; the content still comes only from the context."
     )
     input_model: t.Type[QueryConditions] = QueryConditions
-    output_model: t.Type[GeneratedQueryAnswer] = GeneratedQueryAnswer
-    examples: t.List[t.Tuple[QueryConditions, GeneratedQueryAnswer]] = [
+    output_model: t.Type[GeneratedBridgeQueryAnswer] = GeneratedBridgeQueryAnswer
+    examples: t.List[t.Tuple[QueryConditions, GeneratedBridgeQueryAnswer]] = [
         (
             QueryConditions(
                 persona=Persona(
@@ -155,15 +176,43 @@ class GraphRelationQueryAnswerGenerationPrompt(
                     "Connecting entity: PantryCorpus",
                 ],
                 query_style="Perfect grammar",
-                query_length="medium",
+                query_length="short",
                 context=[
                     "<1-hop>\n\nOur tagger, LumaTag, was trained on PantryCorpus with a learning rate of 0.001.",
                     "<2-hop>\n\nPantryCorpus contains 12,000 recipes, which were annotated by four professional cooks.",
                 ],
             ),
-            GeneratedQueryAnswer(
-                query="Who annotated the recipes that were used to train the LumaTag system?",
+            GeneratedBridgeQueryAnswer(
+                link="<1-hop> states that LumaTag was trained on PantryCorpus.",
+                other_fact="<2-hop> states that the recipes in PantryCorpus were annotated by four professional cooks.",
+                possible=True,
+                query="Who annotated the recipes that LumaTag learned from?",
                 answer="LumaTag was trained on PantryCorpus, whose recipes were annotated by four professional cooks.",
+            ),
+        ),
+        (
+            QueryConditions(
+                persona=Persona(
+                    name="Linguist",
+                    role_description="Studies language use and wants to know why methods fail.",
+                ),
+                themes=[
+                    "elliptical sentences — cause — most errors",
+                    "Connecting entity: elliptical sentences",
+                ],
+                query_style="Perfect grammar",
+                query_length="medium",
+                context=[
+                    "<1-hop>\n\nElliptical sentences, such as 'Stir until golden', cause most errors of the tagger.",
+                    "<2-hop>\n\nIn future work we will also look at elliptical sentences.",
+                ],
+            ),
+            GeneratedBridgeQueryAnswer(
+                link="<1-hop> states that elliptical sentences cause most errors of the tagger.",
+                other_fact="",
+                possible=False,
+                query="",
+                answer="",
             ),
         ),
     ]
