@@ -24,18 +24,20 @@ class GraphRelationQueryAnswerGenerationPrompt(
     PydanticPrompt[QueryCondition, GeneratedQueryAnswer]
 ):
     instruction: str = (
-        "Generate a single-hop query and answer based on the specified conditions (persona, term, style, length) "
-        "and the provided context. The term represents an entity-relationship-entity triple extracted from a knowledge "
-        "graph (e.g., 'Arctic wolf — preys on — muskox'). Use this relationship to guide the question, but ensure the "
-        "answer is grounded entirely in the provided context."
-        "\n### Instructions:\n"
-        "1. **Generate a Query**: Based on the context, persona, and the entity-relationship triple, create a question "
-        "that explores the relationship between the entities from the perspective of the given persona.\n"
-        "2. **Generate an Answer**: Using only the content from the provided context, construct a detailed answer "
-        "to the query. Do not add any information not included in or inferable from the context.\n"
-        "3. **Additional Context** (if provided): If llm_context is provided, use it as guidance for "
-        "what type of question to generate and how to structure the answer accordingly. Still ensure the content "
-        "comes only from the provided context.\n"
+        "Generate a single-hop query and its answer for a research paper, based on the given conditions (persona, term, "
+        "style, length) and the context, which is a part of the paper. The term is an entity — relation — entity triple "
+        "extracted from the context.\n"
+        "### Query:\n"
+        "- Ask, from the perspective of the persona, about the relationship that the triple expresses.\n"
+        "- The query asks about one thing only and has one answer, fully contained in the context.\n"
+        "- Do not copy the wording of the triple: express the relationship in other words (names and technical terms may stay).\n"
+        "- Do not mention the context, the text, the passage, the segments or the triple. Referring to the paper or its "
+        "authors (e.g. 'they') is allowed, but not required.\n"
+        "- query_length: 'short' means at most 8 words, 'medium' means 9 to 15 words.\n"
+        "### Answer:\n"
+        "- Use only information from the context; do not add anything that is not stated in it or inferable from it.\n"
+        "### Additional context:\n"
+        "- If llm_context is provided, use it as guidance for the type of query; the content still comes only from the context."
     )
     input_model: t.Type[QueryCondition] = QueryCondition
     output_model: t.Type[GeneratedQueryAnswer] = GeneratedQueryAnswer
@@ -43,21 +45,35 @@ class GraphRelationQueryAnswerGenerationPrompt(
         (
             QueryCondition(
                 persona=Persona(
-                    name="Ecologist",
-                    role_description="Studies relationships between organisms and their environments.",
+                    name="Data Analyst",
+                    role_description="Compares systems and wants to know on what data they were built.",
                 ),
-                term="Arctic wolf — preys on — muskox",
-                query_style="Formal",
-                query_length="Medium",
-                context="The Arctic wolf is a subspecies of grey wolf native to the Canadian Arctic Archipelago. "
-                "They are highly social animals that hunt in packs, primarily targeting muskoxen and Arctic hares. "
-                "Their white fur provides camouflage in the snowy tundra environment.",
+                term="LumaTag — trained on — 12,000 annotated recipes",
+                query_style="Perfect grammar",
+                query_length="short",
+                context="LumaTag is a sequence tagger for cooking instructions. We trained it on 12,000 annotated recipes "
+                "collected from three community websites, and held out 1,500 recipes for testing.",
             ),
             GeneratedQueryAnswer(
-                query="How do Arctic wolves hunt muskoxen in their natural habitat?",
-                answer="Arctic wolves hunt muskoxen by working together in packs. As highly social animals native to "
-                "the Canadian Arctic Archipelago, they coordinate their hunts to target muskoxen, which are one of "
-                "their primary prey species alongside Arctic hares.",
+                query="How many recipes was LumaTag trained on?",
+                answer="LumaTag was trained on 12,000 annotated recipes.",
+            ),
+        ),
+        (
+            QueryCondition(
+                persona=Persona(
+                    name="Linguist",
+                    role_description="Studies language use and wants to know why methods fail.",
+                ),
+                term="elliptical sentences — cause — most errors of the tagger",
+                query_style="Perfect grammar",
+                query_length="medium",
+                context="An error analysis shows that elliptical sentences, such as 'Stir until golden', cause most errors "
+                "of the tagger, because the ingredient they refer to is missing.",
+            ),
+            GeneratedQueryAnswer(
+                query="Why does their system make the most mistakes on elliptical sentences?",
+                answer="Because the ingredient that an elliptical sentence refers to is missing from it.",
             ),
         ),
     ]

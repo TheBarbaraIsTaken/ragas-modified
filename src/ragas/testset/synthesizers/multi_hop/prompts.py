@@ -122,22 +122,24 @@ class GraphRelationQueryAnswerGenerationPrompt(
     PydanticPrompt[QueryConditions, GeneratedQueryAnswer]
 ):
     instruction: str = (
-        "Generate a multi-hop query and answer based on the specified conditions (persona, themes, style, length) "
-        "and the provided context. The themes contain one entity-relation-entity triple extracted from a knowledge graph, "
-        "and the connecting entity (marked 'Connecting entity:'), which appears in both context segments and links them. "
-        "Use the triple and the connecting entity to form a query that tests understanding "
-        "of the relationships between entities across different context segments."
-        "\n### Instructions:\n"
-        "1. **Generate a Multi-Hop Query**: Use the provided context segments and the entity-relation triple to form a query "
-        "that requires combining information from multiple segments (e.g., `<1-hop>` and `<2-hop>`). The query should "
-        "directly leverage the known relationship, with the connecting entity as the link between the segments.\n"
-        "2. **Generate an Answer**: Use only the content from the provided context to create a detailed and faithful answer. "
-        "Avoid adding information not directly present or inferable from the given context.\n"
-        "3. **Multi-Hop Context Tags**:\n"
-        "   - Each context segment is tagged as `<1-hop>`, `<2-hop>`, etc.\n"
-        "   - Ensure the query uses information from at least two segments and connects them through the connecting entity.\n"
-        "4. **Additional Context** (if provided): If llm_context is provided, use it as guidance for "
-        "what type of question to generate and how to structure the answer accordingly."
+        "Generate a multi-hop query and its answer for a research paper, based on the given conditions (persona, themes, "
+        "style, length) and the context, which consists of two segments of the paper, tagged <1-hop> and <2-hop>. The "
+        "themes contain one entity — relation — entity triple extracted from the paper, and the connecting entity (marked "
+        "'Connecting entity:'), which appears in both segments and links them.\n"
+        "### Query:\n"
+        "- Ask, from the perspective of the persona, a query built on the triple, with the connecting entity as the link "
+        "between the two segments.\n"
+        "- Answering must need information from both segments: neither segment alone is enough.\n"
+        "- The query asks about one thing only and has one answer, fully contained in the context.\n"
+        "- Do not copy the wording of the triple: express the relationship in other words (names and technical terms may stay).\n"
+        "- Do not mention the context, the text, the passage, the segments or the triple. Referring to the paper or its "
+        "authors (e.g. 'they') is allowed, but not required.\n"
+        "- query_length: 'short' means at most 8 words, 'medium' means 9 to 15 words.\n"
+        "### Answer:\n"
+        "- Use only information from the two segments, and use both; do not add anything that is not stated in them or "
+        "inferable from them.\n"
+        "### Additional context:\n"
+        "- If llm_context is provided, use it as guidance for the type of query; the content still comes only from the context."
     )
     input_model: t.Type[QueryConditions] = QueryConditions
     output_model: t.Type[GeneratedQueryAnswer] = GeneratedQueryAnswer
@@ -145,29 +147,23 @@ class GraphRelationQueryAnswerGenerationPrompt(
         (
             QueryConditions(
                 persona=Persona(
-                    name="Ecologist",
-                    role_description="Studies relationships between organisms and their environments.",
+                    name="Data Analyst",
+                    role_description="Compares systems and wants to know on what data they were built.",
                 ),
                 themes=[
-                    "Arctic wolf — preys on — muskox",
-                    "Connecting entity: muskox",
+                    "LumaTag — trained on — PantryCorpus",
+                    "Connecting entity: PantryCorpus",
                 ],
-                query_style="Formal",
-                query_length="Medium",
+                query_style="Perfect grammar",
+                query_length="medium",
                 context=[
-                    "<1-hop>\n\nThe Arctic wolf is a subspecies of grey wolf native to the Canadian Arctic Archipelago. "
-                    "They are highly social animals that hunt in packs, primarily targeting muskoxen and Arctic hares.",
-                    "<2-hop>\n\nThe muskox is a large Arctic mammal known for its thick coat and defensive behavior. "
-                    "When threatened by predators such as wolves, muskoxen form a defensive circle around their young.",
+                    "<1-hop>\n\nOur tagger, LumaTag, was trained on PantryCorpus with a learning rate of 0.001.",
+                    "<2-hop>\n\nPantryCorpus contains 12,000 recipes, which were annotated by four professional cooks.",
                 ],
             ),
             GeneratedQueryAnswer(
-                query="How does the predator-prey relationship between Arctic wolves and muskoxen influence the defensive behavior of muskox herds?",
-                answer=(
-                    "Arctic wolves hunt in packs and primarily target muskoxen. In response to this predation, "
-                    "muskoxen have developed a defensive strategy where they form a protective circle around their young "
-                    "when threatened by wolves, using their large bodies and thick coats as a barrier against attack."
-                ),
+                query="Who annotated the recipes that were used to train the LumaTag system?",
+                answer="LumaTag was trained on PantryCorpus, whose recipes were annotated by four professional cooks.",
             ),
         ),
     ]
